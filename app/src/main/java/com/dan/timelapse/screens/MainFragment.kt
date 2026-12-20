@@ -9,6 +9,7 @@ import android.view.*
 import android.widget.AdapterView
 import android.widget.SeekBar
 import androidx.activity.result.PickVisualMediaRequest
+import androidx.lifecycle.lifecycleScope
 import androidx.activity.result.contract.ActivityResultContracts
 import com.dan.timelapse.*
 import com.dan.timelapse.databinding.MainFragmentBinding
@@ -639,13 +640,18 @@ class MainFragment(activity: MainActivity) : AppFragment(activity) {
     private fun runAsync(initialMessage: String, progress: Int, playOnFinish: Boolean, asyncTask: () -> Unit) {
         videoStop()
 
-        GlobalScope.launch(Dispatchers.Default) {
+        val appContext = activity.applicationContext
+        ProcessingService.start(appContext, initialMessage)
+
+        lifecycleScope.launch(Dispatchers.Default) {
             try {
                 BusyDialog.show(initialMessage, progress, framesInput?.size ?: -1)
                 asyncTask()
             } catch (e: Exception) {
                 e.printStackTrace()
             }
+
+            ProcessingService.stop(appContext)
 
             runOnUiThread {
                 updateView()

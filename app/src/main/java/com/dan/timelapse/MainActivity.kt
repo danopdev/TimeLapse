@@ -1,10 +1,20 @@
 package com.dan.timelapse
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.view.MenuItem
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
 import com.dan.timelapse.screens.AppFragment
 import com.dan.timelapse.screens.BusyDialog
 import com.dan.timelapse.screens.MainFragment
@@ -14,6 +24,15 @@ import com.dan.timelapse.utils.Settings
 class MainActivity : AppCompatActivity() {
     private val stack = mutableListOf<Pair<String, AppFragment>>()
     val settings: Settings by lazy { Settings(this) }
+
+    private val backCallback = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            popView(false)
+        }
+    }
+
+    // Only needed to show the processing notification, the app works without it
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     init {
         BusyDialog.create(this)
@@ -32,6 +51,7 @@ class MainActivity : AppCompatActivity() {
         transaction.remove(prevFragment)
         transaction.commit()
 
+        backCallback.isEnabled = stack.size > 1
         supportActionBar?.setDisplayHomeAsUpEnabled(stack.size > 1)
         supportActionBar?.title = item.first
 
@@ -48,13 +68,21 @@ class MainActivity : AppCompatActivity() {
         transaction.add(R.id.app_fragment, fragment)
         transaction.commit()
 
+        backCallback.isEnabled = stack.size > 1
         supportActionBar?.setDisplayHomeAsUpEnabled(stack.size > 1)
         supportActionBar?.title = title
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
+        onBackPressedDispatcher.addCallback(this, backCallback)
+
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
         initApp()
     }
 
@@ -65,10 +93,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         return super.onOptionsItemSelected(item)
-    }
-
-    override fun onBackPressed() {
-        if (!popView( false)) super.onBackPressed()
     }
 
     fun showToast(message: String) {
@@ -99,6 +123,17 @@ class MainActivity : AppCompatActivity() {
         }
 
         setContentView(R.layout.activity_main)
+
+        // The action bar already handles the top inset
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main_root)) { view, windowInsets ->
+            val insets = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                WindowInsetsCompat.Type.displayCutout() or
+                WindowInsetsCompat.Type.ime()
+            )
+            view.updatePadding(left = insets.left, right = insets.right, bottom = insets.bottom)
+            windowInsets
+        }
         MainFragment.show(this)
     }
 }
