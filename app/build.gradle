@@ -4,6 +4,7 @@ plugins {
 }
 
 android {
+    namespace 'com.dan.timelapse'
     signingConfigs {
         'default' {
             File keystoreConfigFile = file('keystore.config')
@@ -19,12 +20,12 @@ android {
         }
     }
 
-    compileSdkVersion 30
+    compileSdkVersion 36
 
     defaultConfig {
         applicationId "com.dan.timelapse"
         minSdkVersion 29
-        targetSdkVersion 30
+        targetSdkVersion 36
         versionCode 7
         versionName '1.7'
 
