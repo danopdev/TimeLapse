@@ -3,7 +3,6 @@ package com.dan.timelapse.utils
 import android.app.Activity
 import android.content.Context
 import android.os.Environment
-import java.io.File
 import kotlin.reflect.KMutableProperty
 import kotlin.reflect.KVisibility
 import kotlin.reflect.full.createType
@@ -15,8 +14,8 @@ Settings: all public var fields will be saved
 class Settings( private val activity: Activity) {
 
     companion object {
-        val VIDEO_SAVE_FOLDER = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "TimeLapse")
-        val PHOTO_SAVE_FOLDER = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "TimeLapse")
+        val VIDEO_SAVE_FOLDER = "${Environment.DIRECTORY_MOVIES}/TimeLapse"
+        val PHOTO_SAVE_FOLDER = "${Environment.DIRECTORY_PICTURES}/TimeLapse"
 
         val FPS_VALUES = arrayOf( 5, 10, 15, 20, 25, 30, 60, 120, 240 )
 

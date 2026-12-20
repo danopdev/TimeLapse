@@ -3,13 +3,13 @@ package com.dan.timelapse.screens
 import android.content.Intent
 import android.media.AudioManager
 import android.media.MediaMetadataRetriever
-import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Bundle
 import android.view.*
 import android.widget.AdapterView
 import android.widget.SeekBar
-import androidx.appcompat.app.AppCompatActivity
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import com.dan.timelapse.*
 import com.dan.timelapse.databinding.MainFragmentBinding
 import com.dan.timelapse.filters.*
@@ -17,6 +17,7 @@ import com.dan.timelapse.framesinput.FramesInput
 import com.dan.timelapse.framesinput.ImagesFramesInput
 import com.dan.timelapse.framesinput.VideoFramesInput
 import com.dan.timelapse.images.ImageWriter
+import com.dan.timelapse.utils.MediaStoreOutput
 import com.dan.timelapse.utils.OutputParams
 import com.dan.timelapse.utils.Settings
 import com.dan.timelapse.utils.UriFile
@@ -32,10 +33,6 @@ import java.lang.Integer.min
 
 class MainFragment(activity: MainActivity) : AppFragment(activity) {
     companion object {
-        private const val INTENT_OPEN_VIDEO = 2
-        private const val INTENT_OPEN_IMAGES = 3
-        private const val INTENT_OPEN_FOLDER = 4
-
         private const val TITLE_GENERATE = "Generate"
         private const val TITLE_SAVE = "Save"
         private const val TITLE_SAVE_PHOTO = "Save Photo"
@@ -368,49 +365,34 @@ class MainFragment(activity: MainActivity) : AppFragment(activity) {
         }
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, intent: Intent?) {
-        if (AppCompatActivity.RESULT_OK == resultCode) {
-            openIntent(intent)
-            return
+    private val pickVideo = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (null != uri) {
+            val uriFile = UriFile.fromSingleUri(requireContext(), uri)
+            if (null != uriFile) openVideoFile(uriFile)
         }
+    }
 
-        @Suppress("DEPRECATION")
-        super.onActivityResult(requestCode, resultCode, intent)
+    private val pickImages = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
+        if (uris.isNotEmpty()) openImagesFiles(uris)
+    }
+
+    private val pickFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (null != uri) {
+            val uriFolder = UriFile.fromTreeUri(requireContext(), uri)
+            if (null != uriFolder && uriFolder.isDirectory) openImageFolder(uriFolder)
+        }
     }
 
     private fun handleOpenVideo() {
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
-                .putExtra("android.content.extra.SHOW_ADVANCED", true)
-                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, false)
-                .putExtra(Intent.EXTRA_TITLE, "Select video")
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                .addCategory(Intent.CATEGORY_OPENABLE)
-                .setType("video/*")
-        @Suppress("DEPRECATION")
-        startActivityForResult(intent, INTENT_OPEN_VIDEO)
+        pickVideo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
     }
 
     private fun handleOpenFiles() {
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
-            .putExtra("android.content.extra.SHOW_ADVANCED", true)
-            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-            .putExtra(Intent.EXTRA_TITLE, "Select images")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            .addCategory(Intent.CATEGORY_OPENABLE)
-            .setType("image/*")
-        @Suppress("DEPRECATION")
-        startActivityForResult(intent, INTENT_OPEN_IMAGES)
+        pickImages.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
 
     private fun handleOpenFolder() {
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-            .putExtra("android.content.extra.SHOW_ADVANCED", true)
-            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, false)
-            .putExtra(Intent.EXTRA_TITLE, "Select folder")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        @Suppress("DEPRECATION")
-        startActivityForResult(intent, INTENT_OPEN_FOLDER)
+        pickFolder.launch(null)
     }
 
     private fun openVideoFile(uriFile: UriFile) {
@@ -474,46 +456,25 @@ class MainFragment(activity: MainActivity) : AppFragment(activity) {
     }
 
     private fun saveAsync() {
+        val framesInput = this.framesInput ?: return
+        val output = MediaStoreOutput.create(requireContext(), true, framesInput.name)
         var success = false
-        val outputFile = getOutputFile(true)
 
-        try {
-            val inputStream = tmpOutputVideo.inputStream()
-            val outputStream = outputFile.outputStream()
-            inputStream.copyTo(outputStream)
-            inputStream.close()
-            outputStream.close()
-
-            //Add it to gallery
-            MediaScannerConnection.scanFile(context, arrayOf(outputFile.absolutePath), null, null)
-
-            success = true
-        } catch (e: Exception) {
-            e.printStackTrace()
+        if (null != output) {
+            try {
+                val outputStream = output.openStream() ?: throw FileNotFoundException()
+                tmpOutputVideo.inputStream().use { inputStream ->
+                    outputStream.use { inputStream.copyTo(it) }
+                }
+                output.publish()
+                success = true
+            } catch (e: Exception) {
+                e.printStackTrace()
+                output.discard()
+            }
         }
 
-        showToast(if (success) "Saved: ${outputFile.absolutePath}" else "Failed !")
-    }
-
-    private fun buildFile(folder: File, suffix: String, ext: String, counter: Int): File {
-        return File(folder, suffix + (if (0 == counter) "" else "_${String.format("%03d", counter)}") + "." + ext)
-    }
-
-    private fun getOutputFile(isVideo: Boolean): File {
-        val framesInput = this.framesInput ?: throw FileNotFoundException()
-        val ext = if (isVideo) Settings.EXT_VIDEO else Settings.EXT_PHOTO
-        val folder = if (isVideo) Settings.VIDEO_SAVE_FOLDER else Settings.PHOTO_SAVE_FOLDER
-        if (!folder.exists()) folder.mkdirs()
-
-        var outputFile = buildFile(folder, framesInput.name, ext, 0)
-        var counter = 0
-
-        while(outputFile.exists() && counter < 998) {
-            counter++
-            outputFile = buildFile(folder, framesInput.name, ext, counter)
-        }
-
-        return outputFile
+        showToast(if (success && null != output) "Saved: ${output.displayName()}" else "Failed !")
     }
 
     private fun generateAsync(
@@ -615,10 +576,11 @@ class MainFragment(activity: MainActivity) : AppFragment(activity) {
 
     private fun generatePhotoAsync(outputParams: OutputParams, framesInput: FramesInput) {
         var success = false
-        val outputFile = getOutputFile(false)
+        val output = MediaStoreOutput.create(requireContext(), false, framesInput.name)
 
         try {
-            val finalFrameConsumer = ImageWriter(outputFile, settings.jpegQuality)
+            if (null == output) throw FileNotFoundException()
+            val finalFrameConsumer = ImageWriter({ output.openStream() }, settings.jpegQuality)
 
             val changes = outputParams.compareWith(this.outputParams)
             if (tmpOutputVideo.exists() && (OutputParams.COMPARE_NOT_CHANGED == changes || OutputParams.COMPARE_CHANGED_ONLY_FPS == changes)) {
@@ -650,11 +612,13 @@ class MainFragment(activity: MainActivity) : AppFragment(activity) {
             e.printStackTrace()
         }
 
-        if (success) {
-            //Add it to gallery
-            MediaScannerConnection.scanFile(context, arrayOf(outputFile.absolutePath), null, null)
-
-            showToast("Saved: ${outputFile.name}")
+        if (null != output) {
+            if (success) {
+                output.publish()
+                showToast("Saved: ${output.displayName()}")
+            } else {
+                output.discard()
+            }
         }
     }
 

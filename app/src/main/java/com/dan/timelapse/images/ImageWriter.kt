@@ -4,9 +4,9 @@ import android.graphics.Bitmap
 import com.dan.timelapse.filters.FramesConsumer
 import org.opencv.android.Utils
 import org.opencv.core.Mat
-import java.io.File
+import java.io.OutputStream
 
-class ImageWriter(private val file: File, private val jpegQuality: Int)
+class ImageWriter(private val openOutput: () -> OutputStream?, private val jpegQuality: Int)
     : FramesConsumer {
 
     private var lastFrame = Mat()
@@ -29,10 +29,9 @@ class ImageWriter(private val file: File, private val jpegQuality: Int)
             Utils.matToBitmap( lastFrame, bitmap)
 
             try {
-                val outputStream = file.outputStream()
-                bitmap.compress(Bitmap.CompressFormat.JPEG, jpegQuality, outputStream)
-                outputStream.close()
-                _success = true
+                openOutput()?.use { outputStream ->
+                    _success = bitmap.compress(Bitmap.CompressFormat.JPEG, jpegQuality, outputStream)
+                }
             } catch (e: Exception) {
                 e.printStackTrace()
             }
