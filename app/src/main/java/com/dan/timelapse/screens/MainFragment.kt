@@ -9,6 +9,8 @@ import android.view.*
 import android.widget.AdapterView
 import android.widget.SeekBar
 import androidx.activity.result.PickVisualMediaRequest
+import androidx.core.view.MenuProvider
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.activity.result.contract.ActivityResultContracts
 import com.dan.timelapse.*
@@ -262,31 +264,46 @@ class MainFragment(activity: MainActivity) : AppFragment(activity) {
 
         cleanUp()
 
-        setHasOptionsMenu(true)
-
         openIntent(activity.intent)
 
         return binding.root
     }
 
-    override fun onCreateOptionsMenu(menu: Menu, inflater: MenuInflater) {
-        super.onCreateOptionsMenu(menu, inflater)
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        requireActivity().addMenuProvider(object : MenuProvider {
+            override fun onCreateMenu(menu: Menu, menuInflater: MenuInflater) {
+                if (isHidden) return
 
-        inflater.inflate(R.menu.app_menu, menu)
+                menuInflater.inflate(R.menu.app_menu, menu)
+                menuSave = menu.findItem(R.id.menuSave)
+                menuSaveLastFrameAsPhoto = menu.findItem(R.id.menuSaveLastFrameAsPhoto)
+                updateView()
+            }
 
-        menuSave = menu.findItem(R.id.menuSave)
-        menuSaveLastFrameAsPhoto = menu.findItem(R.id.menuSaveLastFrameAsPhoto)
-
-        updateView()
+            override fun onMenuItemSelected(menuItem: MenuItem): Boolean {
+                if (isHidden) return false
+                return handleMenuItemSelected(menuItem)
+            }
+        }, viewLifecycleOwner, Lifecycle.State.RESUMED)
     }
 
-    override fun onDestroyOptionsMenu() {
+    override fun onHiddenChanged(hidden: Boolean) {
+        super.onHiddenChanged(hidden)
+        if (hidden) {
+            menuSave = null
+            menuSaveLastFrameAsPhoto = null
+        }
+        if (view != null) requireActivity().invalidateOptionsMenu()
+    }
+
+    override fun onDestroyView() {
         menuSave = null
         menuSaveLastFrameAsPhoto = null
-        super.onDestroyOptionsMenu()
+        super.onDestroyView()
     }
 
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
+    private fun handleMenuItemSelected(item: MenuItem): Boolean {
         when(item.itemId) {
             R.id.menuOpenVideo -> {
                 handleOpenVideo()
@@ -319,7 +336,7 @@ class MainFragment(activity: MainActivity) : AppFragment(activity) {
             }
         }
 
-        return super.onOptionsItemSelected(item)
+        return false
     }
 
     private fun openIntent(intent: Intent?) {

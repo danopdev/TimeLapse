@@ -1,6 +1,7 @@
 <resources>
     <string name="app_name">TimeLapse</string>
     <string name="processing_channel">Processing</string>
+    <string name="processing_service_failed">Background processing could not start. Keep the app open while processing.</string>
     <string-array name="effect">
         <item>None</item>
         <item>Average</item>

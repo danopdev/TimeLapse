@@ -9,6 +9,8 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -22,16 +24,24 @@ class ProcessingService : Service() {
         private const val CHANNEL_ID = "processing"
         private const val NOTIFICATION_ID = 1
         private const val EXTRA_MESSAGE = "message"
+        private const val TAG = "ProcessingService"
 
         fun start(context: Context, message: String) {
             try {
                 ContextCompat.startForegroundService(
                     context,
                     Intent(context, ProcessingService::class.java).putExtra(EXTRA_MESSAGE, message)
-                )
-            } catch (e: Exception) {
-                e.printStackTrace()
+                ) ?: throw IllegalStateException("Processing service not found")
+            } catch (e: SecurityException) {
+                reportStartFailure(context, e)
+            } catch (e: IllegalStateException) {
+                reportStartFailure(context, e)
             }
+        }
+
+        private fun reportStartFailure(context: Context, error: Exception) {
+            Log.e(TAG, "Failed to start foreground processing service", error)
+            Toast.makeText(context, R.string.processing_service_failed, Toast.LENGTH_LONG).show()
         }
 
         fun stop(context: Context) {
@@ -50,8 +60,14 @@ class ProcessingService : Service() {
 
         try {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(message), serviceType)
-        } catch (e: Exception) {
-            e.printStackTrace()
+        } catch (e: SecurityException) {
+            reportStartFailure(this, e)
+            stopSelf()
+        } catch (e: IllegalStateException) {
+            reportStartFailure(this, e)
+            stopSelf()
+        } catch (e: IllegalArgumentException) {
+            reportStartFailure(this, e)
             stopSelf()
         }
 
