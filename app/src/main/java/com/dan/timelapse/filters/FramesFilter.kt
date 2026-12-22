@@ -16,7 +16,10 @@ abstract class FramesFilter(private val nextConsumer: FramesConsumer) : FramesCo
     }
 
     override fun stop(canceled: Boolean) {
-        nextConsumer.stop(canceled)
-        stopFilter()
+        try {
+            nextConsumer.stop(canceled)
+        } finally {
+            stopFilter()
+        }
     }
 }

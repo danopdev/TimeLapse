@@ -13,7 +13,7 @@ class BusyDialog( private var message: String, private var progress: Int, privat
 
     companion object {
         private const val FRAGMENT_TAG = "busy"
-        private var currentDialog: BusyDialog? = null
+        @Volatile private var currentDialog: BusyDialog? = null
         private lateinit var activity: MainActivity
 
         fun create(activity_: MainActivity) {
@@ -62,7 +62,7 @@ class BusyDialog( private var message: String, private var progress: Int, privat
     }
 
     private var _binding: BusyDialogBinding? = null
-    private var _isCanceled = false
+    @Volatile private var _isCanceled = false
     private var _showCancel = false
 
     fun showCancel() {

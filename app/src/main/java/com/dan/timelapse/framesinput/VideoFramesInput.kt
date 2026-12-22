@@ -22,8 +22,11 @@ class VideoFramesInput(private val _uriFile: UriFile) : FramesInput() {
 
         private fun withVideoInput(uriFile: UriFile, callback: (VideoCapture)->Unit) {
             val videoInput = open(uriFile)
-            callback(videoInput)
-            videoInput.release()
+            try {
+                callback(videoInput)
+            } finally {
+                videoInput.release()
+            }
         }
     }
 
@@ -68,11 +71,14 @@ class VideoFramesInput(private val _uriFile: UriFile) : FramesInput() {
         var counter = 0
         withVideoInput(_uriFile) { videoInput ->
             val frame = Mat()
-            while(counter < _size && videoInput.read(frame) ) {
-                if (!callback(counter, _size, frame)) break
-                counter++
+            try {
+                while(counter < _size && videoInput.read(frame) ) {
+                    if (!callback(counter, _size, frame)) break
+                    counter++
+                }
+            } finally {
+                frame.release()
             }
-            frame.release()
         }
     }
 }

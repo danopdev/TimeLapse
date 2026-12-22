@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
 import android.provider.MediaStore
+import java.io.IOException
 import java.io.OutputStream
 
 /**
@@ -56,7 +57,9 @@ class MediaStoreOutput private constructor(
 
     fun publish() {
         val values = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
-        context.contentResolver.update(uri, values, null, null)
+        if (context.contentResolver.update(uri, values, null, null) != 1) {
+            throw IOException("Could not publish output: $uri")
+        }
     }
 
     fun discard() {

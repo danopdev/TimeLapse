@@ -77,11 +77,14 @@ class ImagesFramesInput(private val _uriFiles: List<UriFile>) : FramesInput() {
     override fun forEachFrame(callback: (Int, Int, Mat)->Boolean) {
         var counter = 0
         val frame = Mat()
-        for(uriFile in _uriFiles) {
-            loadImage(uriFile, frame)
-            if (!callback( counter, _uriFiles.size, frame )) break
-            counter++
+        try {
+            for(uriFile in _uriFiles) {
+                loadImage(uriFile, frame)
+                if (!callback( counter, _uriFiles.size, frame )) break
+                counter++
+            }
+        } finally {
+            frame.release()
         }
-        frame.release()
     }
 }

@@ -5,6 +5,7 @@ import android.media.AudioManager
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
+import android.util.Log
 import android.view.*
 import android.widget.AdapterView
 import android.widget.SeekBar
@@ -31,11 +32,13 @@ import org.opencv.android.Utils
 import org.opencv.core.Mat
 import java.io.File
 import java.io.FileNotFoundException
+import java.io.IOException
 import java.lang.Integer.min
 
 
 class MainFragment(activity: MainActivity) : AppFragment(activity) {
     companion object {
+        private const val TAG = "MainFragment"
         private const val TITLE_GENERATE = "Generate"
         private const val TITLE_SAVE = "Save"
         private const val TITLE_SAVE_PHOTO = "Save Photo"
@@ -180,13 +183,12 @@ class MainFragment(activity: MainActivity) : AppFragment(activity) {
     }
 
     private fun stabChangeFpsAsync(outputParams: OutputParams) {
-        this.outputParams = null
         VideoTools.changeFps(tmpOutputVideo.absolutePath, outputParams.get(OutputParams.KEY_FPS))
-        if (tmpOutputVideo.exists()) this.outputParams = outputParams
+        this.outputParams = outputParams
     }
 
     private fun changeFps(outputParams: OutputParams) {
-        runAsync(TITLE_GENERATE, -1, true) {
+        runAsync(TITLE_GENERATE, -1, true, R.string.generate_video_failed) {
             stabChangeFpsAsync(outputParams)
         }
     }
@@ -201,7 +203,7 @@ class MainFragment(activity: MainActivity) : AppFragment(activity) {
 
         if (!tmpOutputVideo.exists() || OutputParams.COMPARE_NOT_CHANGED != changes) {
             if (generateIfNeeded) {
-                if (OutputParams.COMPARE_CHANGED_ONLY_FPS == changes) {
+                if (tmpOutputVideo.exists() && OutputParams.COMPARE_CHANGED_ONLY_FPS == changes) {
                     changeFps(outputParams)
                 } else {
                     handleGenerate(outputParams)
@@ -453,46 +455,50 @@ class MainFragment(activity: MainActivity) : AppFragment(activity) {
     }
 
     private fun handleGenerate(outputParams: OutputParams) {
-        runAsync(TITLE_GENERATE, 0, true) {
-            generateAsync(outputParams, false)
+        val framesInput = this.framesInput ?: return
+        runAsync(TITLE_GENERATE, 0, true, R.string.generate_video_failed) {
+            generateVideoAsync(outputParams, framesInput)
         }
     }
 
     private fun handleSave() {
+        val framesInput = this.framesInput ?: return
         videoStop()
-        runAsync(TITLE_SAVE) {
-            saveAsync()
+        runAsync(TITLE_SAVE, -1, false, R.string.save_video_failed) {
+            saveAsync(framesInput)
         }
     }
 
     private fun handleSaveLastFrameAsPhoto() {
         val framesInput = this.framesInput ?: return
+        val outputParams = getCurrentOutputParams(framesInput, true)
+        val previousOutputParams = this.outputParams
+        val jpegQuality = settings.jpegQuality
         videoStop()
-        runAsync(TITLE_SAVE_PHOTO) {
-            generateAsync(getCurrentOutputParams(framesInput, true), true)
+        runAsync(TITLE_SAVE_PHOTO, -1, false, R.string.save_photo_failed) {
+            generatePhotoAsync(outputParams, previousOutputParams, framesInput, jpegQuality)
         }
     }
 
-    private fun saveAsync() {
-        val framesInput = this.framesInput ?: return
+    private fun saveAsync(framesInput: FramesInput) {
         val output = MediaStoreOutput.create(requireContext(), true, framesInput.name)
-        var success = false
+            ?: throw IOException("Could not create video output")
+        var published = false
 
-        if (null != output) {
-            try {
-                val outputStream = output.openStream() ?: throw FileNotFoundException()
+        try {
+            val outputStream = output.openStream() ?: throw FileNotFoundException()
+            outputStream.use { stream ->
                 tmpOutputVideo.inputStream().use { inputStream ->
-                    outputStream.use { inputStream.copyTo(it) }
+                    inputStream.copyTo(stream)
                 }
-                output.publish()
-                success = true
-            } catch (e: Exception) {
-                e.printStackTrace()
-                output.discard()
             }
+            output.publish()
+            published = true
+        } finally {
+            if (!published) output.discard()
         }
 
-        showToast(if (success && null != output) "Saved: ${output.displayName()}" else "Failed !")
+        showToast("Saved: ${output.displayName()}")
     }
 
     private fun generateAsync(
@@ -505,117 +511,138 @@ class MainFragment(activity: MainActivity) : AppFragment(activity) {
         val videoHeight = outputParams.get(OutputParams.KEY_HEIGHT)
         var frameConsumer: FramesConsumer = finalConsumer
 
-        if (binding.spinnerEffect.selectedItemPosition > 0) {
-            val effectSize = binding.seekBarEffect.progress + 2
-            when (currentEffect) {
-                Effect.NONE -> {} //avoid warning
-                Effect.AVERAGE -> frameConsumer = AverageFramesFilter(effectSize, frameConsumer)
-                Effect.ENDLESS_AVERAGE -> frameConsumer = EndlessAverageFramesFilter(frameConsumer)
-                Effect.AVERAGE_WEIGHTED_FOR_LAST -> frameConsumer = AverageWeightedForLastFramesFilter(effectSize, frameConsumer)
-                Effect.ENDLESS_AVERAGE_WEIGHTED_FOR_LAST -> frameConsumer = EndlessAverageWeightedForLastFramesFilter(frameConsumer)
-                Effect.AVERAGE_WEIGHTED_FOR_LIGHT -> frameConsumer = AverageWeightedForLightFramesFilter(effectSize, frameConsumer)
-                Effect.ENDLESS_AVERAGE_WEIGHTED_FOR_LIGHT -> frameConsumer = EndlessAverageWeightedForLightFramesFilter(frameConsumer)
-                Effect.LIGHTEST_PIXELS -> frameConsumer = LightestPixelsFramesFilter(effectSize, frameConsumer)
-                Effect.ENDLESS_LIGHTEST_PIXELS -> frameConsumer = EndlessLightestPixelsFramesFilter(frameConsumer)
-                Effect.ADD -> frameConsumer = AddFramesFilter(effectSize, frameConsumer)
-                Effect.ENDLESS_ADD -> frameConsumer = EndlessAddFramesFilter(frameConsumer)
-                Effect.HDR -> frameConsumer = HDRFramesFilter(effectSize, frameConsumer)
-                Effect.TRANSITION -> frameConsumer = TransitionFramesFilter(effectSize, frameConsumer)
-                Effect.DARKEST_PIXELS -> frameConsumer = DarkestPixelsFramesFilter(effectSize, frameConsumer)
-                Effect.ENDLESS_DARKEST_PIXELS -> frameConsumer = EndlessDarkestPixelsFramesFilter(frameConsumer)
-            }
+        val effectSize = outputParams.get(OutputParams.KEY_EFFECT_SIZE)
+        when (Effect.entries[outputParams.get(OutputParams.KEY_EFFECT)]) {
+            Effect.NONE -> {}
+            Effect.AVERAGE -> frameConsumer = AverageFramesFilter(effectSize, frameConsumer)
+            Effect.ENDLESS_AVERAGE -> frameConsumer = EndlessAverageFramesFilter(frameConsumer)
+            Effect.AVERAGE_WEIGHTED_FOR_LAST -> frameConsumer = AverageWeightedForLastFramesFilter(effectSize, frameConsumer)
+            Effect.ENDLESS_AVERAGE_WEIGHTED_FOR_LAST -> frameConsumer = EndlessAverageWeightedForLastFramesFilter(frameConsumer)
+            Effect.AVERAGE_WEIGHTED_FOR_LIGHT -> frameConsumer = AverageWeightedForLightFramesFilter(effectSize, frameConsumer)
+            Effect.ENDLESS_AVERAGE_WEIGHTED_FOR_LIGHT -> frameConsumer = EndlessAverageWeightedForLightFramesFilter(frameConsumer)
+            Effect.LIGHTEST_PIXELS -> frameConsumer = LightestPixelsFramesFilter(effectSize, frameConsumer)
+            Effect.ENDLESS_LIGHTEST_PIXELS -> frameConsumer = EndlessLightestPixelsFramesFilter(frameConsumer)
+            Effect.ADD -> frameConsumer = AddFramesFilter(effectSize, frameConsumer)
+            Effect.ENDLESS_ADD -> frameConsumer = EndlessAddFramesFilter(frameConsumer)
+            Effect.HDR -> frameConsumer = HDRFramesFilter(effectSize, frameConsumer)
+            Effect.TRANSITION -> frameConsumer = TransitionFramesFilter(effectSize, frameConsumer)
+            Effect.DARKEST_PIXELS -> frameConsumer = DarkestPixelsFramesFilter(effectSize, frameConsumer)
+            Effect.ENDLESS_DARKEST_PIXELS -> frameConsumer = EndlessDarkestPixelsFramesFilter(frameConsumer)
         }
 
-        if (binding.switchAlign.isChecked) {
+        if (outputParams.get(OutputParams.KEY_ALIGN) >= 0) {
             alignCache.resetIfSizeChanged(videoWidth, videoHeight)
             frameConsumer = AlignFramesFilter(firstFrameMask, alignCache, frameConsumer)
         }
 
-        frameConsumer = ScaleFramesFilter( settings.crop, videoWidth, videoHeight, frameConsumer )
+        frameConsumer = ScaleFramesFilter(outputParams.get(OutputParams.KEY_CROP) != 0, videoWidth, videoHeight, frameConsumer)
 
-        if (binding.seekBarSpeed.progress > 0) {
-            frameConsumer = SampleFramesFilter( binding.seekBarSpeed.progress + 1, frameConsumer )
+        val speed = outputParams.get(OutputParams.KEY_SPEED)
+        if (speed > 1) {
+            frameConsumer = SampleFramesFilter(speed, frameConsumer)
         }
 
-        val maxFrames = binding.seekBarDuration.progress * framesInput.fps
+        val maxFrames = outputParams.get(OutputParams.KEY_DURATION) * framesInput.fps
 
         BusyDialog.showCancel()
         frameConsumer.start()
-        framesInput.forEachFrame { index, size_, frame ->
-            val size = if (0 == maxFrames) size_ else min(size_, maxFrames)
-            BusyDialog.show(TITLE_GENERATE, index, size)
+        var completed = false
+        try {
+            framesInput.forEachFrame { index, size_, frame ->
+                val size = if (0 == maxFrames) size_ else min(size_, maxFrames)
+                BusyDialog.show(TITLE_GENERATE, index, size)
 
-            if (BusyDialog.isCanceled()) {
-                false
-            } else if (maxFrames > 0 && index >= maxFrames) {
-                false
+                if (BusyDialog.isCanceled()) {
+                    false
+                } else if (maxFrames > 0 && index >= maxFrames) {
+                    false
+                } else {
+                    frameConsumer.consume(index, frame)
+                    true
+                }
             }
-            else {
-                frameConsumer.consume(index, frame)
-                true
-            }
+            completed = !BusyDialog.isCanceled()
+        } finally {
+            frameConsumer.stop(!completed)
         }
 
-        val canceled = BusyDialog.isCanceled()
-        frameConsumer.stop(canceled)
-
-        return !canceled
+        return completed
     }
 
     private fun generateVideoAsync(outputParams: OutputParams, framesInput: FramesInput) {
         this.outputParams = null
+        val outputFile = tmpOutputVideo
+        if (outputFile.exists() && !outputFile.delete()) {
+            throw IOException("Could not remove previous temporary video")
+        }
         var success = false
 
         try {
-            if (tmpOutputVideo.exists()) tmpOutputVideo.delete()
-
-            val fps = Settings.FPS_VALUES[binding.seekBarFPS.progress]
             val finalFrameConsumer = VideoWriter(
-                tmpOutputVideo.absolutePath,
-                fps,
-                settings.h265 )
+                outputFile.absolutePath,
+                outputParams.get(OutputParams.KEY_FPS),
+                outputParams.get(OutputParams.KEY_H265) != 0 )
 
-            success = generateAsync(
+            val completed = generateAsync(
                 outputParams,
                 framesInput,
                 finalFrameConsumer,
                 alignCache
             )
 
-            if (success) this.outputParams = outputParams
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
-
-        if (!success && tmpOutputVideo.exists()) {
-            tmpOutputVideo.delete()
+            if (completed) {
+                if (!outputFile.isFile || outputFile.length() == 0L) {
+                    throw IOException("Video generation produced no output")
+                }
+                this.outputParams = outputParams
+                success = true
+            }
+        } finally {
+            if (!success && outputFile.exists() && !outputFile.delete()) {
+                Log.w(TAG, "Could not delete incomplete video: $outputFile")
+            }
         }
     }
 
-    private fun generatePhotoAsync(outputParams: OutputParams, framesInput: FramesInput) {
-        var success = false
+    private fun generatePhotoAsync(
+        outputParams: OutputParams,
+        previousOutputParams: OutputParams?,
+        framesInput: FramesInput,
+        jpegQuality: Int
+    ) {
         val output = MediaStoreOutput.create(requireContext(), false, framesInput.name)
+            ?: throw IOException("Could not create photo output")
+        var published = false
 
         try {
-            if (null == output) throw FileNotFoundException()
-            val finalFrameConsumer = ImageWriter({ output.openStream() }, settings.jpegQuality)
+            val finalFrameConsumer = ImageWriter({ output.openStream() }, jpegQuality)
 
-            val changes = outputParams.compareWith(this.outputParams)
-            if (tmpOutputVideo.exists() && (OutputParams.COMPARE_NOT_CHANGED == changes || OutputParams.COMPARE_CHANGED_ONLY_FPS == changes)) {
+            val changes = outputParams.compareWith(previousOutputParams)
+            val completed = if (tmpOutputVideo.exists() && (OutputParams.COMPARE_NOT_CHANGED == changes || OutputParams.COMPARE_CHANGED_ONLY_FPS == changes)) {
+                val mediaMetadataRetriever = MediaMetadataRetriever()
                 try {
-                    val mediaMetadataRetriever = MediaMetadataRetriever()
                     mediaMetadataRetriever.setDataSource(tmpOutputVideo.absolutePath)
                     val strFrameCount = mediaMetadataRetriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT) ?: throw FileNotFoundException()
                     val frameCount = strFrameCount.toIntOrNull() ?: throw FileNotFoundException()
                     val bitmap = mediaMetadataRetriever.getFrameAtIndex(frameCount-1) ?: throw FileNotFoundException()
                     val frame = Mat()
-                    Utils.bitmapToMat(bitmap, frame)
-                    finalFrameConsumer.start()
-                    finalFrameConsumer.consume(0, frame)
-                    finalFrameConsumer.stop(false)
-                } catch (e: Exception) {
-                    e.printStackTrace()
+                    try {
+                        Utils.bitmapToMat(bitmap, frame)
+                        finalFrameConsumer.start()
+                        var consumed = false
+                        try {
+                            finalFrameConsumer.consume(0, frame)
+                            consumed = true
+                        } finally {
+                            finalFrameConsumer.stop(!consumed)
+                        }
+                    } finally {
+                        frame.release()
+                    }
+                } finally {
+                    mediaMetadataRetriever.release()
                 }
+                true
             } else {
                 generateAsync(
                     outputParams,
@@ -625,61 +652,43 @@ class MainFragment(activity: MainActivity) : AppFragment(activity) {
                 )
             }
 
-            success = finalFrameConsumer.success
-        } catch (e: Exception) {
-            e.printStackTrace()
+            if (!completed) return
+            if (!finalFrameConsumer.success) throw IOException("Photo generation produced no output")
+            output.publish()
+            published = true
+        } finally {
+            if (!published) output.discard()
         }
 
-        if (null != output) {
-            if (success) {
-                output.publish()
-                showToast("Saved: ${output.displayName()}")
-            } else {
-                output.discard()
-            }
-        }
+        showToast("Saved: ${output.displayName()}")
     }
 
-    private fun generateAsync(outputParams: OutputParams, saveAsPhoto: Boolean) {
-        val framesInput = this.framesInput ?: return
-
-        if (saveAsPhoto) {
-            generatePhotoAsync(outputParams, framesInput)
-        } else {
-            generateVideoAsync(outputParams, framesInput)
-        }
-
-        runOnUiThread {
-            updateView()
-        }
-    }
-
-    private fun runAsync(initialMessage: String, progress: Int, playOnFinish: Boolean, asyncTask: () -> Unit) {
+    private fun runAsync(initialMessage: String, progress: Int, playOnFinish: Boolean, errorMessage: Int, asyncTask: () -> Unit) {
         videoStop()
 
         val appContext = activity.applicationContext
         ProcessingService.start(appContext, initialMessage)
 
         lifecycleScope.launch(Dispatchers.Default) {
+            var success = false
             try {
                 BusyDialog.show(initialMessage, progress, framesInput?.size ?: -1)
                 asyncTask()
+                success = true
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                e.printStackTrace()
-            }
-
-            ProcessingService.stop(appContext)
-
-            runOnUiThread {
-                updateView()
-                BusyDialog.dismiss()
-                if (playOnFinish) videoPlayGenerated(false)
+                Log.e(TAG, "Failed to $initialMessage", e)
+                showToast(appContext.getString(errorMessage))
+            } finally {
+                ProcessingService.stop(appContext)
+                runOnUiThread {
+                    updateView()
+                    BusyDialog.dismiss()
+                    if (success && playOnFinish) videoPlayGenerated(false)
+                }
             }
         }
-    }
-
-    private fun runAsync(initialMessage: String, asyncTask: () -> Unit) {
-        runAsync(initialMessage, -1, false, asyncTask)
     }
 
     private fun updateView() {
