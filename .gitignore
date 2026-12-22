@@ -18,4 +18,5 @@ local.properties
 /app/keystore.config
 /app/release/output-metadata.json
 /app/release/app-release.apk
+/app/release/
 /opencv/build
