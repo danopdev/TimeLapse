@@ -12,7 +12,7 @@ abstract class MultiFramesFilter(private val size: Int, private val notifyOnPart
     override fun consume(index: Int, frame: Mat) {
         frames.add(frame.clone())
 
-        val removedFrame = if (frames.size > size) frames.removeFirst() else Mat()
+        val removedFrame = if (frames.size > size) frames.removeAt(0) else Mat()
 
         if (frames.size >= size || notifyOnPartial) {
             consume(index, removedFrame, frames)
